@@ -4,7 +4,7 @@ import {
   Calendar, BookOpen, TrendingUp, Users, ClipboardList,
   Play, X, Plus, Minus, Check, ArrowLeft, Activity,
   Award, Flame, ChevronUp, Shield, DollarSign, CheckCircle2, AlertCircle,
-  Mail, Lock, Link2, Copy, RefreshCw, Video, Upload, Trash2
+  Mail, Lock, Link2, Copy, RefreshCw, Video, Upload, Trash2, Menu
 } from "lucide-react";
 import { supabaseConfigured } from "./lib/supabase";
 import {
@@ -34,6 +34,19 @@ const c = {
   red:     "#EF4444",
   yellow:  "#EAB308",
 };
+
+// ─── Detector de pantalla de celular ──────────────────────────────────────────
+// Devuelve true en pantallas angostas (≤ 760px) y reacciona al rotar/cambiar tamaño.
+function useIsMobile(bp = 760) {
+  const [m, setM] = useState(() => (typeof window !== "undefined" ? window.innerWidth <= bp : false));
+  useEffect(() => {
+    const on = () => setM(window.innerWidth <= bp);
+    on();
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, [bp]);
+  return m;
+}
 
 // ─── Logo HITTO (V1: TT en verde) ─────────────────────────────────────────────
 function HittoWordmark({ size = "md" }) {
@@ -234,6 +247,7 @@ function ExerciseVideo({ info, videoMap, height=200 }) {
 
 // ─── GESTOR DE VIDEOS (panel del entrenador) ──────────────────────────────────
 function VideoRow({ ex, videoMap, reload }) {
+  const mob = useIsMobile();
   const current = videoMap?.[ex.id] || null;
   const [link,setLink]=useState("");
   const [busy,setBusy]=useState(null);   // 'link' | 'file' | 'remove' | null
@@ -277,7 +291,7 @@ function VideoRow({ ex, videoMap, reload }) {
         </div>
       )}
 
-      <div style={{display:"grid",gridTemplateColumns:"1fr auto auto",gap:8,marginTop:12,alignItems:"center"}}>
+      <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr auto auto",gap:8,marginTop:12,alignItems:"center"}}>
         <input placeholder="Pega un enlace de YouTube o Vimeo…" value={link} onChange={e=>setLink(e.target.value)} onKeyDown={e=>e.key==="Enter"&&link.trim()&&saveLink()} style={INP}/>
         <Btn small onClick={saveLink} disabled={!link.trim()||busy==="link"}>{busy==="link"?"Guardando…":<><Link2 size={12}/>Guardar enlace</>}</Btn>
         <label style={{display:"inline-flex",alignItems:"center",gap:5,background:"none",border:`1px solid ${c.green}55`,borderRadius:7,padding:"7px 13px",color:c.green,fontSize:12,fontWeight:700,cursor:busy?"not-allowed":"pointer",whiteSpace:"nowrap"}}>
@@ -459,7 +473,49 @@ function SessionLogger({ routine, savedLog, onSave, onClose, videoMap }) {
 }
 
 // ─── Sidebar ──────────────────────────────────────────────────────────────────
-function Sidebar({ isCoach, tab, setTab, navItems, footer }) {
+function Sidebar({ tab, setTab, navItems, footer }) {
+  const mob = useIsMobile();
+  const [open, setOpen] = useState(false);
+
+  const navButton = (n, onPick) => (
+    <button key={n.id} onClick={()=>{ setTab(n.id); onPick?.(); }} style={{
+      width:"100%",display:"flex",alignItems:"center",gap:9,
+      padding:"11px 12px",borderRadius:7,border:"none",cursor:"pointer",marginBottom:2,
+      background:tab===n.id?c.greenBg:"transparent",
+      color:tab===n.id?c.green:c.sub,
+      fontWeight:tab===n.id?600:400,fontSize:14,
+      borderLeft:tab===n.id?`2px solid ${c.green}`:"2px solid transparent",
+      fontFamily:"inherit",
+    }}>
+      <span style={{opacity:tab===n.id?1:.55}}>{n.icon}</span>{n.label}
+    </button>
+  );
+
+  // ── Celular: barra superior + cajón desplegable ──
+  if (mob) {
+    return (
+      <>
+        <div style={{position:"sticky",top:0,zIndex:50,display:"flex",alignItems:"center",justifyContent:"space-between",padding:"11px 16px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
+          <div style={{display:"flex",alignItems:"center",gap:9}}>
+            <HittoIcon size={26}/><HittoWordmark size="sm"/>
+          </div>
+          <button onClick={()=>setOpen(o=>!o)} aria-label="Menú" style={{background:"none",border:`1px solid ${c.border}`,borderRadius:8,padding:"8px 10px",color:c.text,cursor:"pointer",display:"flex"}}>
+            {open?<X size={18}/>:<Menu size={18}/>}
+          </button>
+        </div>
+        {open&&(
+          <div onClick={()=>setOpen(false)} style={{position:"fixed",inset:0,zIndex:49,background:"#000000cc"}}>
+            <div onClick={e=>e.stopPropagation()} style={{position:"absolute",top:49,left:0,right:0,maxHeight:"calc(100vh - 49px)",overflowY:"auto",background:c.surface,borderBottom:`1px solid ${c.border}`,padding:"10px 10px 14px"}}>
+              <nav>{navItems.map(n=>navButton(n,()=>setOpen(false)))}</nav>
+              <div style={{padding:"14px 12px 4px",borderTop:`1px solid ${c.border}`,marginTop:8}}>{footer}</div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  // ── Escritorio: menú lateral fijo ──
   return (
     <div style={{width:196,minHeight:"100vh",background:c.surface,borderRight:`1px solid ${c.border}`,display:"flex",flexDirection:"column",flexShrink:0}}>
       <div style={{padding:"22px 18px 16px",borderBottom:`1px solid ${c.border}`,display:"flex",alignItems:"center",gap:10}}>
@@ -467,19 +523,7 @@ function Sidebar({ isCoach, tab, setTab, navItems, footer }) {
         <HittoWordmark size="sm"/>
       </div>
       <nav style={{flex:1,padding:"10px 8px"}}>
-        {navItems.map(n=>(
-          <button key={n.id} onClick={()=>setTab(n.id)} style={{
-            width:"100%",display:"flex",alignItems:"center",gap:9,
-            padding:"9px 11px",borderRadius:7,border:"none",cursor:"pointer",marginBottom:2,
-            background:tab===n.id?c.greenBg:"transparent",
-            color:tab===n.id?c.green:c.sub,
-            fontWeight:tab===n.id?600:400,fontSize:13,
-            borderLeft:tab===n.id?`2px solid ${c.green}`:"2px solid transparent",
-            fontFamily:"inherit",
-          }}>
-            <span style={{opacity:tab===n.id?1:.55}}>{n.icon}</span>{n.label}
-          </button>
-        ))}
+        {navItems.map(n=>navButton(n))}
       </nav>
       <div style={{padding:"12px 14px",borderTop:`1px solid ${c.border}`}}>{footer}</div>
     </div>
@@ -491,6 +535,7 @@ function Sidebar({ isCoach, tab, setTab, navItems, footer }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 function AthleteApp({ client, onLogout }) {
   const [tab,setTab]=useState("week");
+  const mob=useIsMobile();
   const [videoMap]=useExerciseVideos();
   const [activeSession,setActiveSession]=useState(null);
   const [completed,setCompleted]=useState({1:true});
@@ -550,9 +595,9 @@ function AthleteApp({ client, onLogout }) {
   );
 
   return (
-    <div style={{display:"flex",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
+    <div style={{display:"flex",flexDirection:mob?"column":"row",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
       <Sidebar isCoach={false} tab={tab} setTab={setTab} navItems={navItems} footer={footer}/>
-      <main style={{flex:1,padding:"30px 36px",overflowY:"auto"}}>
+      <main style={{flex:1,padding:mob?"18px 14px 60px":"30px 36px",overflowY:"auto"}}>
 
         {/* ── MI SEMANA ── */}
         {tab==="week"&&(
@@ -708,7 +753,7 @@ function AthleteApp({ client, onLogout }) {
               <Zap size={13} color={c.green}/>
               <span style={{color:c.sub,fontSize:12}}><strong style={{color:c.green}}>TSS = Volumen × RPE / 840</strong> — Cada sesión guardada actualiza tu PMC en tiempo real.</span>
             </div>
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:18}}>
+            <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(3,1fr)",gap:10,marginBottom:18}}>
               {[
                 {label:"Fitness",sub:"CTL · 42 días",value:last.ctl,color:c.green,icon:<TrendingUp size={16} color={c.green}/>},
                 {label:"Fatiga", sub:"ATL · 7 días", value:last.atl,color:c.red,  icon:<Flame size={16} color={c.red}/>},
@@ -743,7 +788,7 @@ function AthleteApp({ client, onLogout }) {
                 {[0,10,20,30,41].map(i=><span key={i} style={{color:c.dim,fontSize:9}}>{pmcData.slice(-42)[i]?.date}</span>)}
               </div>
             </div>
-            <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6}}>
+            <div style={{display:"grid",gridTemplateColumns:mob?"repeat(2,1fr)":"repeat(4,1fr)",gap:6}}>
               {[
                 {r:"TSB > +10",label:"Descansado",  d:"Fitness decrece",   col:c.greenL},
                 {r:"−10 a +10",label:"Equilibrio",  d:"Zona de transición",col:c.yellow},
@@ -770,6 +815,7 @@ function AthleteApp({ client, onLogout }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 function CoachApp({ onLogout, clientTssHistories }) {
   const [tab,setTab]=useState("clients");
+  const mob=useIsMobile();
   const [routines,setRoutines]=useState(INIT_ROUTINES);
   const [selClient,setSelClient]=useState(null);
   const [editId,setEditId]=useState(null);
@@ -802,15 +848,15 @@ function CoachApp({ onLogout, clientTssHistories }) {
   );
 
   return (
-    <div style={{display:"flex",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
+    <div style={{display:"flex",flexDirection:mob?"column":"row",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
       <Sidebar isCoach tab={tab} setTab={setTab} navItems={navItems} footer={footer}/>
-      <main style={{flex:1,padding:"30px 36px",overflowY:"auto"}}>
+      <main style={{flex:1,padding:mob?"18px 14px 60px":"30px 36px",overflowY:"auto"}}>
 
         {tab==="clients"&&(
           <div>
             <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Atletas</h2>
             <p style={{color:c.sub,fontSize:13,marginBottom:22}}>Resumen de cada cliente.</p>
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:12}}>
+            <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(3,1fr)",gap:12}}>
               {CLIENTS.map(cl=>{
                 const cR=routines.filter(r=>r.clientId===cl.id);
                 const hist=clientTssHistories[cl.id]||buildInitHistory();
@@ -882,7 +928,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
             {showNewR&&(
               <div style={{background:c.card,borderRadius:10,border:`1px solid ${c.green}33`,padding:18,marginBottom:14}}>
                 <div style={{color:c.text,fontWeight:700,fontSize:13,marginBottom:12}}>Nueva rutina</div>
-                <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr auto",gap:8,alignItems:"end"}}>
+                <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr 1fr auto",gap:8,alignItems:"end"}}>
                   <div>
                     <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Nombre</label>
                     <input placeholder="Ej: Push A" value={newR.name} onChange={e=>setNewR(p=>({...p,name:e.target.value}))} style={INP}/>
@@ -947,7 +993,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
                       {editing&&showAddEx&&(
                         <div style={{marginTop:10,background:c.surface,borderRadius:8,padding:14,border:`1px solid ${c.border}`}}>
                           <div style={{color:c.text,fontWeight:600,marginBottom:10,fontSize:12}}>Nuevo ejercicio</div>
-                          <div style={{display:"grid",gridTemplateColumns:"2fr 55px 75px 55px 1fr",gap:6,marginBottom:8}}>
+                          <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"2fr 55px 75px 55px 1fr",gap:6,marginBottom:8}}>
                             <select value={newEx.exId} onChange={e=>setNewEx(p=>({...p,exId:e.target.value}))} style={INP}>{EXERCISES_DB.map(e=><option key={e.id} value={e.id}>{e.name} ({e.muscle})</option>)}</select>
                             <input type="number" placeholder="Sets" value={newEx.sets} onChange={e=>setNewEx(p=>({...p,sets:e.target.value}))} style={INP}/>
                             <input placeholder="Reps" value={newEx.reps} onChange={e=>setNewEx(p=>({...p,reps:e.target.value}))} style={INP}/>
@@ -1023,6 +1069,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 function AdminApp({ onLogout }) {
   const [tab,setTab]=useState("coaches");
+  const mob=useIsMobile();
   const [coaches,setCoaches]=useState(COACHES);
   const [feeInput,setFeeInput]=useState(600);
   const [editingFee,setEditingFee]=useState(false);
@@ -1084,9 +1131,9 @@ function AdminApp({ onLogout }) {
   );
 
   return (
-    <div style={{display:"flex",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
+    <div style={{display:"flex",flexDirection:mob?"column":"row",minHeight:"100vh",background:c.bg,fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",color:c.text}}>
       <Sidebar isCoach tab={tab} setTab={setTab} navItems={navItems} footer={footer}/>
-      <main style={{flex:1,padding:"30px 36px",overflowY:"auto"}}>
+      <main style={{flex:1,padding:mob?"18px 14px 60px":"30px 36px",overflowY:"auto"}}>
 
         {/* ── ENTRENADORES ── */}
         {tab==="coaches"&&(
@@ -1095,7 +1142,7 @@ function AdminApp({ onLogout }) {
             <p style={{color:c.sub,fontSize:13,marginBottom:22}}>Todos los entrenadores registrados en HITTO y cuántos atletas maneja cada uno.</p>
 
             {/* Resumen */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:22}}>
+            <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(3,1fr)",gap:10,marginBottom:22}}>
               {[
                 {label:"Entrenadores",sub:"Cuentas activas", value:totalCoaches, icon:<Users size={16} color={c.green}/>, hl:true},
                 {label:"Atletas totales",sub:"Suma de todos", value:totalAthletes, icon:<Dumbbell size={16} color={c.sub}/>},
@@ -1115,14 +1162,14 @@ function AdminApp({ onLogout }) {
             </div>
 
             {/* Lista */}
-            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflow:"hidden"}}>
-              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
+            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflowX:mob?"auto":"hidden",overflowY:"hidden"}}>
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",minWidth:mob?560:undefined,padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
                 {["Entrenador","Atletas","Cliente desde","Estado"].map(h=>(
                   <div key={h} style={{color:c.dim,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:.8}}>{h}</div>
                 ))}
               </div>
               {coaches.map((co,i)=>(
-                <div key={co.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",padding:"12px 18px",alignItems:"center",borderBottom:i<coaches.length-1?`1px solid ${c.border}`:"none"}}>
+                <div key={co.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1fr 1fr",minWidth:mob?560:undefined,padding:"12px 18px",alignItems:"center",borderBottom:i<coaches.length-1?`1px solid ${c.border}`:"none"}}>
                   <div style={{display:"flex",alignItems:"center",gap:10}}>
                     <Avatar initials={co.initials} size={32}/>
                     <div>
@@ -1161,7 +1208,7 @@ function AdminApp({ onLogout }) {
             {/* Generador */}
             <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.green}33`,padding:18,marginBottom:18}}>
               <div style={{color:c.text,fontWeight:700,fontSize:13,marginBottom:12,display:"flex",alignItems:"center",gap:7}}><Link2 size={14} color={c.green}/>Nuevo enlace de invitación</div>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr auto",gap:8,alignItems:"end"}}>
+              <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr auto",gap:8,alignItems:"end"}}>
                 <div>
                   <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Nombre del entrenador <span style={{textTransform:"none",letterSpacing:0}}>(opcional)</span></label>
                   <input placeholder="Ej: Andrea Fuentes" value={invNote} onChange={e=>setInvNote(e.target.value)} style={INP}/>
@@ -1186,8 +1233,8 @@ function AdminApp({ onLogout }) {
             </div>
 
             {/* Lista de invitaciones */}
-            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflow:"hidden"}}>
-              <div style={{display:"grid",gridTemplateColumns:"1.4fr 1.6fr 1fr auto",padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
+            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflowX:mob?"auto":"hidden",overflowY:"hidden"}}>
+              <div style={{display:"grid",gridTemplateColumns:"1.4fr 1.6fr 1fr auto",minWidth:mob?520:undefined,padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
                 {["Entrenador / correo","Creada","Estado","Enlace"].map(h=>(
                   <div key={h} style={{color:c.dim,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:.8}}>{h}</div>
                 ))}
@@ -1198,7 +1245,7 @@ function AdminApp({ onLogout }) {
                 const st=inviteState(inv);
                 const active=st.l==="Activa";
                 return (
-                  <div key={inv.token} style={{display:"grid",gridTemplateColumns:"1.4fr 1.6fr 1fr auto",padding:"12px 18px",alignItems:"center",borderBottom:i<invites.length-1?`1px solid ${c.border}`:"none"}}>
+                  <div key={inv.token} style={{display:"grid",gridTemplateColumns:"1.4fr 1.6fr 1fr auto",minWidth:mob?520:undefined,padding:"12px 18px",alignItems:"center",borderBottom:i<invites.length-1?`1px solid ${c.border}`:"none"}}>
                     <div>
                       <div style={{color:c.text,fontSize:13,fontWeight:600}}>{inv.note||"—"}</div>
                       <div style={{color:c.dim,fontSize:11}}>{inv.email||"cualquier correo"}</div>
@@ -1247,7 +1294,7 @@ function AdminApp({ onLogout }) {
             </div>
 
             {/* KPIs de cobro */}
-            <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10,marginBottom:22}}>
+            <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(3,1fr)",gap:10,marginBottom:22}}>
               <div style={{background:c.card,borderRadius:10,padding:"14px 16px",border:`1px solid ${c.green}33`}}>
                 <div style={{color:c.dim,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:.8}}>Cobrado este mes</div>
                 <div style={{color:c.green,fontSize:26,fontWeight:800,marginTop:8}}>${collected.toLocaleString()}</div>
@@ -1266,14 +1313,14 @@ function AdminApp({ onLogout }) {
             </div>
 
             {/* Tabla de cobro */}
-            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflow:"hidden"}}>
-              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1.2fr 1fr 1fr",padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
+            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflowX:mob?"auto":"hidden",overflowY:"hidden"}}>
+              <div style={{display:"grid",gridTemplateColumns:"2fr 1fr 1.2fr 1fr 1fr",minWidth:mob?600:undefined,padding:"10px 18px",background:c.surface,borderBottom:`1px solid ${c.border}`}}>
                 {["Entrenador","Cobro","Último pago","Estado","Acción"].map(h=>(
                   <div key={h} style={{color:c.dim,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:.8}}>{h}</div>
                 ))}
               </div>
               {coaches.map((co,i)=>(
-                <div key={co.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1.2fr 1fr 1fr",padding:"12px 18px",alignItems:"center",borderBottom:i<coaches.length-1?`1px solid ${c.border}`:"none"}}>
+                <div key={co.id} style={{display:"grid",gridTemplateColumns:"2fr 1fr 1.2fr 1fr 1fr",minWidth:mob?600:undefined,padding:"12px 18px",alignItems:"center",borderBottom:i<coaches.length-1?`1px solid ${c.border}`:"none"}}>
                   <div style={{display:"flex",alignItems:"center",gap:10}}>
                     <Avatar initials={co.initials} size={30}/>
                     <div>
@@ -1312,6 +1359,7 @@ function AdminApp({ onLogout }) {
 // LOGIN
 // ═══════════════════════════════════════════════════════════════════════════════
 function Login({ onSelect }) {
+  const mob = useIsMobile();
   return (
     <div style={{minHeight:"100vh",background:c.bg,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",padding:20}}>
       {/* Hero */}
@@ -1326,7 +1374,7 @@ function Login({ onSelect }) {
 
       <div style={{color:c.dim,fontSize:10,fontWeight:700,letterSpacing:2,textTransform:"uppercase",marginBottom:16}}>Selecciona tu rol</div>
 
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,width:"min(720px,100%)"}}>
+      <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr 1fr 1fr",gap:12,width:"min(720px,100%)"}}>
         {[
           { role:"admin",  icon:<Shield size={26} color={c.green}/>,   title:"Admin",      desc:"Cuenta principal de HITTO. Controla cuántos entrenadores hay y administra los cobros mensuales.", items:["Ver entrenadores","Atletas por coach","Control de cobros"] },
           { role:"coach",  icon:<User size={26} color={c.green}/>,    title:"Entrenador", desc:"Crea rutinas con videos, asígnalas a tus atletas y monitorea su Fitness, Fatiga y Forma en tiempo real.", items:["Gestión de atletas","Crear rutinas","PMC en tiempo real"] },
