@@ -16,6 +16,10 @@ import {
 } from "./lib/videos";
 import { createAthleteInvite, listMyAthletes, listMyAthleteInvites } from "./lib/students";
 import { listMyExercises, addExercise, deleteExercise } from "./lib/exercises";
+import {
+  listCoachRoutines, listAthleteRoutines, createRoutine, updateRoutineExercises,
+  deleteRoutine, listSessions, saveSession as saveSessionDB, sessionsToHistory
+} from "./lib/training";
 
 // ─── Paleta ───────────────────────────────────────────────────────────────────
 const c = {
@@ -102,22 +106,18 @@ const EXERCISES_DB = [
 ];
 const exById = id => EXERCISES_DB.find(e => e.id === id);
 
-const INIT_ROUTINES = [
-  { id:1, name:"Push A", fullName:"Push A – Empuje Superior", day:"Lunes",     clientId:1,
-    exercises:[{exId:"bench",sets:4,reps:"6-8",rir:2,notes:"Controla bajada 3s"},{exId:"ohp",sets:3,reps:"8-10",rir:2,notes:""},{exId:"dip",sets:3,reps:"10-12",rir:3,notes:""}] },
-  { id:2, name:"Pull A", fullName:"Pull A – Jalón Superior",  day:"Miércoles", clientId:1,
-    exercises:[{exId:"pullup",sets:4,reps:"6-8",rir:2,notes:"Agarre prono"},{exId:"row",sets:3,reps:"8-10",rir:2,notes:""},{exId:"curl",sets:3,reps:"10-12",rir:3,notes:""}] },
-  { id:3, name:"Legs A", fullName:"Legs A – Sentadilla",      day:"Viernes",   clientId:1,
-    exercises:[{exId:"squat",sets:4,reps:"6-8",rir:2,notes:"Profundidad completa"},{exId:"rdl",sets:3,reps:"10-12",rir:2,notes:""},{exId:"lunge",sets:3,reps:"12 c/u",rir:3,notes:""}] },
-  { id:4, name:"Full Body", fullName:"Full Body – Laura",     day:"Martes",    clientId:2,
-    exercises:[{exId:"squat",sets:3,reps:"12-15",rir:3,notes:""},{exId:"bench",sets:3,reps:"12-15",rir:3,notes:""},{exId:"row",sets:3,reps:"12-15",rir:3,notes:""}] },
-];
-
-const CLIENTS = [
-  { id:1, name:"Carlos Ramírez", goal:"Ganar músculo", age:28, weight:82, initials:"CR", streak:12, xp:1450, level:4 },
-  { id:2, name:"Laura Méndez",   goal:"Perder grasa",  age:34, weight:68, initials:"LM", streak:7,  xp:890,  level:3 },
-  { id:3, name:"Diego Torres",   goal:"Rehabilitación",age:45, weight:90, initials:"DT", streak:3,  xp:420,  level:2 },
-];
+// Info de un ejercicio dentro de una rutina. Prefiere el nombre/músculo guardados
+// en la rutina (para ejercicios propios del entrenador) y cae al catálogo base.
+// El videoId base solo existe para los ejercicios del catálogo.
+const exInfo = ex => {
+  const b = exById(ex?.exId);
+  return {
+    id: ex?.exId,
+    name: ex?.name || b?.name || "Ejercicio",
+    muscle: ex?.muscle || b?.muscle || "",
+    videoId: b?.videoId || null,
+  };
+};
 
 // Entrenadores registrados en HITTO (vista del admin/dueño)
 const COACHES = [
@@ -399,7 +399,7 @@ function SessionLogger({ routine, savedLog, onSave, onClose, videoMap }) {
 
         <div style={{overflowY:"auto",flex:1,padding:"20px 24px"}}>
           {routine.exercises.map(ex=>{
-            const info=exById(ex.exId);
+            const info=exInfo(ex);
             const exVol=(logs[ex.exId]||[]).reduce((s,r)=>s+(parseFloat(r.kg)||0)*(parseInt(r.reps)||0),0);
             const done=(logs[ex.exId]||[]).filter(r=>r.kg&&r.reps).length===ex.sets;
             return (
@@ -577,31 +577,36 @@ function AthleteApp({ client, onLogout }) {
   const mob=useIsMobile();
   const [videoMap]=useExerciseVideos();
   const [activeSession,setActiveSession]=useState(null);
-  // Un alumno REAL (registrado por enlace) trae email; los de ejemplo no.
-  const real = !!client.email;
-  const displayName = client.name || client.full_name || "Atleta";
+  const displayName = client.full_name || client.name || "Atleta";
   const firstName = displayName.split(" ")[0];
-  const initials = client.initials || displayName.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();
-  const streak = client.streak ?? 0;
+  const initials = displayName.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();
 
-  const [completed,setCompleted]=useState(real?{}:{1:true});
-  const [sessionLogs,setSessionLogs]=useState(real?{}:{
-    1:{
-      bench:[{set:1,kg:80,reps:8},{set:2,kg:82.5,reps:7},{set:3,kg:82.5,reps:6},{set:4,kg:80,reps:6}],
-      ohp:  [{set:1,kg:50,reps:10},{set:2,kg:52.5,reps:9},{set:3,kg:52.5,reps:8}],
-      dip:  [{set:1,kg:10,reps:12},{set:2,kg:10,reps:11},{set:3,kg:10,reps:10}],
-    }
-  });
-  const [sessionMeta,setSessionMeta]=useState(real?{}:{1:{rpe:8,tss:52,notes:"",date:new Date().toISOString().slice(0,10)}});
-  const [tssHistory,setTssHistory]=useState(()=>real?[]:buildInitHistory());
+  // Rutinas asignadas + sesiones registradas (reales, desde Supabase).
+  const [myRoutines,setMyRoutines]=useState([]);
+  const [sessions,setSessions]=useState([]);
+  const [loadingData,setLoadingData]=useState(true);
+  const loadData=async()=>{
+    setLoadingData(true);
+    try{ const [rts,sess]=await Promise.all([listAthleteRoutines(),listSessions()]); setMyRoutines(rts); setSessions(sess); }
+    catch{/* ignore */} finally{ setLoadingData(false); }
+  };
+  useEffect(()=>{ loadData(); },[]);
 
-  const myRoutines=real?[]:INIT_ROUTINES.filter(r=>r.clientId===client.id);
-  const saveSession=(rId,logs,rpe,tss,notes)=>{
-    const today=new Date().toISOString().slice(0,10);
-    setSessionLogs(p=>({...p,[rId]:logs}));
-    setSessionMeta(p=>({...p,[rId]:{rpe,tss,notes,date:today}}));
-    setCompleted(p=>({...p,[rId]:true}));
-    setTssHistory(prev=>{const f=prev.filter(h=>h.dateStr!==today);const e=prev.find(h=>h.dateStr===today);return [...f,{dateStr:today,tss:(e?.tss||0)+tss}];});
+  // Última sesión por rutina → estado de "completado", logs y meta.
+  const latestByRoutine=useMemo(()=>{
+    const m={};
+    sessions.forEach(s=>{ if(s.routine_id){ const p=m[s.routine_id]; if(!p||s.date>=p.date) m[s.routine_id]=s; } });
+    return m;
+  },[sessions]);
+  const completed=useMemo(()=>Object.fromEntries(Object.keys(latestByRoutine).map(k=>[k,true])),[latestByRoutine]);
+  const sessionLogs=useMemo(()=>Object.fromEntries(Object.entries(latestByRoutine).map(([k,s])=>[k,s.logs||{}])),[latestByRoutine]);
+  const sessionMeta=useMemo(()=>Object.fromEntries(Object.entries(latestByRoutine).map(([k,s])=>[k,{rpe:s.rpe,tss:s.tss,notes:s.notes,date:s.date}])),[latestByRoutine]);
+  const tssHistory=useMemo(()=>sessionsToHistory(sessions),[sessions]);
+  const streak=useMemo(()=>new Set(sessions.map(s=>s.date)).size,[sessions]);
+
+  const saveSession=async(rId,logs,rpe,tss,notes)=>{
+    try{ await saveSessionDB({athleteId:client.id,routineId:rId,rpe,tss,volume:calcVol(logs),logs,notes}); await loadData(); }
+    catch(e){ alert("No se pudo guardar la sesión: "+e.message); }
   };
 
   const pmcData=useMemo(()=>buildPMC(tssHistory),[tssHistory]);
@@ -651,7 +656,8 @@ function AthleteApp({ client, onLogout }) {
             <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Mi semana</h2>
             <p style={{color:c.sub,fontSize:13,marginBottom:24}}>Rutinas asignadas por tu entrenador.</p>
 
-            {myRoutines.length===0&&(
+            {loadingData&&<div style={{color:c.dim,fontSize:13,padding:"10px 0"}}>Cargando tus rutinas…</div>}
+            {!loadingData&&myRoutines.length===0&&(
               <div style={{background:c.card,border:`1px dashed ${c.border}`,borderRadius:12,padding:"28px 20px",textAlign:"center"}}>
                 <Calendar size={26} color={c.dim} style={{marginBottom:10}}/>
                 <div style={{color:c.text,fontWeight:700,fontSize:14,marginBottom:4}}>Aún no tienes rutinas</div>
@@ -697,7 +703,7 @@ function AthleteApp({ client, onLogout }) {
                       <div style={{display:"flex",alignItems:"center",gap:10}}>
                         <div style={{width:7,height:7,borderRadius:"50%",background:done?c.green:c.dim,boxShadow:done?`0 0 8px ${c.green}77`:"none"}}/>
                         <div>
-                          <div style={{color:c.text,fontWeight:700,fontSize:14}}>{r.fullName}</div>
+                          <div style={{color:c.text,fontWeight:700,fontSize:14}}>{r.fullName||r.name}</div>
                           <div style={{color:c.sub,fontSize:12,marginTop:1}}>{r.day} · {r.exercises.length} ejercicios</div>
                         </div>
                       </div>
@@ -716,7 +722,7 @@ function AthleteApp({ client, onLogout }) {
                     <div style={{padding:"12px 20px 14px"}}>
                       <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(176px,1fr))",gap:8}}>
                         {r.exercises.map(ex=>{
-                          const info=exById(ex.exId);
+                          const info=exInfo(ex);
                           const best=bestByEx[ex.exId];
                           return (
                             <div key={ex.exId} style={{background:c.surface,borderRadius:7,padding:"10px 12px",borderLeft:`2px solid ${c.green}33`}}>
@@ -745,16 +751,20 @@ function AthleteApp({ client, onLogout }) {
           <div>
             <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Historial</h2>
             <p style={{color:c.sub,fontSize:13,marginBottom:22}}>Registro de pesos y TSS por sesión.</p>
+            {Object.keys(sessionLogs).length===0&&(
+              <div style={{color:c.dim,fontSize:13,padding:"10px 0"}}>Aún no has registrado sesiones.</div>
+            )}
             {Object.entries(sessionLogs).map(([rId,log])=>{
-              const routine=myRoutines.find(r=>r.id===+rId);
-              const meta=sessionMeta[+rId];
+              const routine=myRoutines.find(r=>r.id===rId);
+              const meta=sessionMeta[rId];
               if(!routine) return null;
+              const exLookup=Object.fromEntries((routine.exercises||[]).map(e=>[e.exId,e]));
               return (
                 <div key={rId} style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,marginBottom:12,overflow:"hidden"}}>
                   <div style={{padding:"12px 18px",borderBottom:`1px solid ${c.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",background:c.surface}}>
                     <div style={{display:"flex",alignItems:"center",gap:8}}>
                       <div style={{width:6,height:6,borderRadius:"50%",background:c.green}}/>
-                      <span style={{color:c.text,fontWeight:700,fontSize:13}}>{routine.fullName}</span>
+                      <span style={{color:c.text,fontWeight:700,fontSize:13}}>{routine.fullName||routine.name}</span>
                       <span style={{color:c.dim,fontSize:11}}>· {meta?.date||"—"}</span>
                     </div>
                     {meta&&(
@@ -769,7 +779,7 @@ function AthleteApp({ client, onLogout }) {
                   </div>
                   <div style={{padding:"12px 18px"}}>
                     {Object.entries(log).map(([exId,sets])=>{
-                      const info=exById(exId);
+                      const info=exInfo(exLookup[exId]||{exId});
                       const exVol=sets.reduce((s,r)=>s+(parseFloat(r.kg)||0)*(parseInt(r.reps)||0),0);
                       const best=Math.max(...sets.map(s=>parseFloat(s.kg)||0));
                       return (
@@ -867,46 +877,64 @@ function AthleteApp({ client, onLogout }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // COACH APP
 // ═══════════════════════════════════════════════════════════════════════════════
-function CoachApp({ onLogout, clientTssHistories }) {
+function CoachApp({ onLogout }) {
   const [tab,setTab]=useState("clients");
   const mob=useIsMobile();
-  const [routines,setRoutines]=useState(INIT_ROUTINES);
-  const [selClient,setSelClient]=useState(null);
+  const [selClient,setSelClient]=useState(null);   // id (uuid) del alumno seleccionado
   const [editId,setEditId]=useState(null);
   const [showAddEx,setShowAddEx]=useState(false);
   const [showNewR,setShowNewR]=useState(false);
   const [newEx,setNewEx]=useState({exId:"squat",sets:3,reps:"8-10",rir:2,notes:""});
-  const [newR,setNewR]=useState({name:"",day:"Lunes"});
-
-  const addEx=()=>{setRoutines(p=>p.map(r=>r.id===editId?{...r,exercises:[...r.exercises,{...newEx,sets:+newEx.sets,rir:+newEx.rir}]}:r));setShowAddEx(false);setNewEx({exId:"squat",sets:3,reps:"8-10",rir:2,notes:""});};
-  const delEx=(rId,exId)=>setRoutines(p=>p.map(r=>r.id===rId?{...r,exercises:r.exercises.filter(e=>e.exId!==exId)}:r));
-  const createR=()=>{if(!newR.name.trim())return;setRoutines(p=>[...p,{...newR,id:Date.now(),fullName:newR.name,clientId:selClient||1,exercises:[]}]);setShowNewR(false);setNewR({name:"",day:"Lunes"});};
+  const [newR,setNewR]=useState({name:"",day:"Lunes",athleteId:""});
 
   const [videoMap,reloadVideos]=useExerciseVideos();
 
   // ── Ejercicios propios (se suman a los 10 base del catálogo) ──
   const [customEx,setCustomEx]=useState([]);
   const reloadEx=()=>listMyExercises().then(setCustomEx).catch(()=>{});
-  useEffect(()=>{ reloadEx(); },[]);
   const allExercises=useMemo(()=>[
     ...EXERCISES_DB,
     ...customEx.map(e=>({id:e.id,name:e.name,muscle:e.muscle||"General",videoId:null,custom:true})),
   ],[customEx]);
   const exAll=id=>allExercises.find(e=>e.id===id)||exById(id);
 
-  // ── Alumnos reales del entrenador + sus invitaciones ──
+  // ── Alumnos + invitaciones + sesiones (para el PMC real) ──
   const [athletes,setAthletes]=useState([]);
   const [athInvites,setAthInvites]=useState([]);
+  const [allSessions,setAllSessions]=useState([]);
   const [loadingAth,setLoadingAth]=useState(false);
   const [athNote,setAthNote]=useState("");
   const [genAth,setGenAth]=useState(false);
   const [athLink,setAthLink]=useState(null);
   const [copiedAth,setCopiedAth]=useState(null);
   const linkFor=token=>`${window.location.origin}${window.location.pathname}?invite=${token}`;
-  const loadAthletes=async()=>{ setLoadingAth(true); try{ const [a,inv]=await Promise.all([listMyAthletes(),listMyAthleteInvites()]); setAthletes(a); setAthInvites(inv); }catch{/* ignore */} finally{ setLoadingAth(false); } };
-  useEffect(()=>{ if(tab==="clients") loadAthletes(); },[tab]);
+  const loadAthletes=async()=>{ setLoadingAth(true); try{ const [a,inv,sess]=await Promise.all([listMyAthletes(),listMyAthleteInvites(),listSessions()]); setAthletes(a); setAthInvites(inv); setAllSessions(sess); }catch{/* ignore */} finally{ setLoadingAth(false); } };
   const genAthlete=async()=>{ setGenAth(true); try{ const t=await createAthleteInvite(athNote.trim()); setAthLink(linkFor(t)); setAthNote(""); await loadAthletes(); }catch(e){ alert(e.message); } finally{ setGenAth(false); } };
   const copyA=async(text,id)=>{ try{ await navigator.clipboard.writeText(text); setCopiedAth(id); setTimeout(()=>setCopiedAth(x=>x===id?null:x),1600); }catch{/* ignore */} };
+  const athName=id=>{ const a=athletes.find(x=>x.id===id); return a?(a.full_name||a.email||"Alumno"):"Alumno"; };
+
+  // ── Rutinas reales (asignadas por este entrenador) ──
+  const [routines,setRoutines]=useState([]);
+  const reloadRoutines=()=>listCoachRoutines().then(setRoutines).catch(()=>{});
+  useEffect(()=>{ reloadEx(); reloadRoutines(); loadAthletes(); },[]);
+
+  const addEx=async()=>{
+    const r=routines.find(x=>x.id===editId); if(!r)return;
+    const info=exAll(newEx.exId)||{};
+    const item={exId:newEx.exId,name:info.name||"Ejercicio",muscle:info.muscle||"",sets:+newEx.sets,reps:newEx.reps,rir:+newEx.rir,notes:newEx.notes};
+    try{ await updateRoutineExercises(editId,[...(r.exercises||[]),item]); await reloadRoutines(); }catch(e){ alert(e.message); }
+    setShowAddEx(false); setNewEx({exId:"squat",sets:3,reps:"8-10",rir:2,notes:""});
+  };
+  const delEx=async(rId,exId)=>{
+    const r=routines.find(x=>x.id===rId); if(!r)return;
+    try{ await updateRoutineExercises(rId,(r.exercises||[]).filter(e=>e.exId!==exId)); await reloadRoutines(); }catch(e){ alert(e.message); }
+  };
+  const createR=async()=>{
+    if(!newR.name.trim()||!newR.athleteId) return;
+    try{ await createRoutine(newR.athleteId,newR.name.trim(),newR.day); await reloadRoutines(); }catch(e){ alert(e.message); }
+    setShowNewR(false); setNewR({name:"",day:"Lunes",athleteId:""});
+  };
+  const removeRoutine=async(id)=>{ try{ await deleteRoutine(id); await reloadRoutines(); }catch(e){ alert(e.message); } };
 
   const navItems=[
     {id:"clients", icon:<Users size={14}/>,        label:"Alumnos"},
@@ -918,7 +946,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
   const footer=(
     <>
       <div style={{color:c.text,fontSize:12,fontWeight:600,marginBottom:1}}>Tu gimnasio</div>
-      <div style={{color:c.sub,fontSize:11,marginBottom:10}}>{CLIENTS.length} atletas activos</div>
+      <div style={{color:c.sub,fontSize:11,marginBottom:10}}>{athletes.length} alumno{athletes.length===1?"":"s"}</div>
       <button onClick={onLogout} style={{width:"100%",background:"none",border:`1px solid ${c.border}`,borderRadius:6,padding:"6px",color:c.dim,fontSize:11,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>
         <ArrowLeft size={12}/>Salir
       </button>
@@ -995,9 +1023,10 @@ function CoachApp({ onLogout, clientTssHistories }) {
                       <div style={{minWidth:0}}>
                         <div style={{color:c.text,fontWeight:700,fontSize:14}}>{nm}</div>
                         <div style={{color:c.sub,fontSize:11,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.email}</div>
-                        <div style={{color:c.dim,fontSize:11,marginTop:2}}>Desde {new Date(a.created_at).toLocaleDateString("es-MX",{day:"numeric",month:"short",year:"numeric"})}</div>
+                        <div style={{color:c.dim,fontSize:11,marginTop:2}}>{routines.filter(r=>r.athlete_id===a.id).length} rutinas · desde {new Date(a.created_at).toLocaleDateString("es-MX",{day:"numeric",month:"short"})}</div>
                       </div>
                     </div>
+                    <button onClick={()=>{setSelClient(a.id);setNewR(p=>({...p,athleteId:a.id}));setTab("routines");}} style={{marginTop:12,width:"100%",background:"none",border:`1px solid ${c.green}44`,borderRadius:7,padding:"8px",color:c.green,fontWeight:600,fontSize:12,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:5}}>Ver rutinas</button>
                   </div>
                 );
               })}
@@ -1011,9 +1040,14 @@ function CoachApp({ onLogout, clientTssHistories }) {
               <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,margin:0}}>Rutinas</h2>
               <Btn onClick={()=>setShowNewR(true)} small><Plus size={13}/>Nueva</Btn>
             </div>
-            <p style={{color:c.sub,fontSize:13,marginBottom:16}}>Crea y edita rutinas para tus atletas. Cada ejercicio incluye su video tutorial.</p>
-            <div style={{display:"flex",gap:6,marginBottom:16}}>
-              {[{id:null,name:"Todos"},...CLIENTS.map(cl=>({id:cl.id,name:cl.name.split(" ")[0]}))].map(f=>(
+            <p style={{color:c.sub,fontSize:13,marginBottom:16}}>Crea rutinas y asígnalas a un alumno. Él las verá en su teléfono y registrará sus sesiones.</p>
+            {athletes.length===0&&(
+              <div style={{background:c.card,border:`1px dashed ${c.border}`,borderRadius:10,padding:"14px 16px",marginBottom:14,color:c.sub,fontSize:12}}>
+                Primero registra alumnos (pestaña <strong style={{color:c.text}}>Alumnos</strong>) para poder asignarles rutinas.
+              </div>
+            )}
+            <div style={{display:"flex",gap:6,marginBottom:16,flexWrap:"wrap"}}>
+              {[{id:null,name:"Todos"},...athletes.map(a=>({id:a.id,name:(a.full_name||a.email||"Alumno").split(" ")[0]}))].map(f=>(
                 <button key={f.id??'all'} onClick={()=>setSelClient(f.id)} style={{
                   background:selClient===f.id?c.greenBg:"none",border:`1px solid ${selClient===f.id?c.green:c.border}`,
                   borderRadius:6,padding:"5px 12px",color:selClient===f.id?c.green:c.sub,
@@ -1035,38 +1069,46 @@ function CoachApp({ onLogout, clientTssHistories }) {
                     <select value={newR.day} onChange={e=>setNewR(p=>({...p,day:e.target.value}))} style={INP}>{DAYS.map(d=><option key={d}>{d}</option>)}</select>
                   </div>
                   <div>
-                    <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Cliente</label>
-                    <select value={selClient||1} onChange={e=>setSelClient(+e.target.value)} style={INP}>{CLIENTS.map(cl=><option key={cl.id} value={cl.id}>{cl.name.split(" ")[0]}</option>)}</select>
+                    <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Alumno</label>
+                    <select value={newR.athleteId} onChange={e=>setNewR(p=>({...p,athleteId:e.target.value}))} style={INP}>
+                      <option value="">Elegir…</option>
+                      {athletes.map(a=><option key={a.id} value={a.id}>{a.full_name||a.email}</option>)}
+                    </select>
                   </div>
-                  <Btn onClick={createR} small>Crear</Btn>
+                  <Btn onClick={createR} small disabled={!newR.name.trim()||!newR.athleteId}>Crear</Btn>
                 </div>
                 <button onClick={()=>setShowNewR(false)} style={{marginTop:8,background:"none",border:"none",color:c.dim,fontSize:11,cursor:"pointer",fontFamily:"inherit"}}>Cancelar</button>
               </div>
             )}
 
+            {routines.length===0&&athletes.length>0&&(
+              <div style={{color:c.dim,fontSize:13,padding:"6px 0 14px"}}>Aún no has creado rutinas. Pulsa “Nueva”.</div>
+            )}
             <div style={{display:"flex",flexDirection:"column",gap:8}}>
-              {routines.filter(r=>!selClient||r.clientId===selClient).map(r=>{
-                const cl=CLIENTS.find(cl=>cl.id===r.clientId);
+              {routines.filter(r=>!selClient||r.athlete_id===selClient).map(r=>{
                 const editing=editId===r.id;
                 return (
                   <div key={r.id} style={{background:c.card,borderRadius:10,border:`1px solid ${editing?c.green+"44":c.border}`}}>
-                    <div style={{padding:"12px 18px",borderBottom:`1px solid ${c.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",background:editing?c.greenBg:undefined}}>
-                      <div style={{display:"flex",alignItems:"center",gap:8}}>
+                    <div style={{padding:"12px 18px",borderBottom:`1px solid ${c.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,background:editing?c.greenBg:undefined}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
                         <div style={{width:6,height:6,borderRadius:"50%",background:editing?c.green:c.dim,boxShadow:editing?`0 0 6px ${c.green}`:""}}/>
-                        <span style={{color:c.text,fontWeight:700,fontSize:13}}>{r.fullName||r.name}</span>
+                        <span style={{color:c.text,fontWeight:700,fontSize:13}}>{r.name}</span>
                         <span style={{color:c.sub,fontSize:11}}>{r.day}</span>
-                        {cl&&<span style={{background:c.greenBg,color:c.green,fontSize:10,padding:"2px 8px",borderRadius:20,fontWeight:600}}>{cl.name.split(" ")[0]}</span>}
+                        <span style={{background:c.greenBg,color:c.green,fontSize:10,padding:"2px 8px",borderRadius:20,fontWeight:600}}>{athName(r.athlete_id).split(" ")[0]}</span>
                       </div>
-                      <button onClick={()=>setEditId(editing?null:r.id)} style={{
-                        background:editing?c.greenBg:"none",border:`1px solid ${editing?c.green:c.border}`,
-                        borderRadius:6,padding:"5px 12px",color:editing?c.green:c.sub,
-                        fontSize:11,cursor:"pointer",fontWeight:700,fontFamily:"inherit",
-                        display:"flex",alignItems:"center",gap:5
-                      }}>{editing?<><Check size={11}/>Listo</>:"Editar"}</button>
+                      <div style={{display:"flex",gap:6,alignItems:"center"}}>
+                        <button onClick={()=>setEditId(editing?null:r.id)} style={{
+                          background:editing?c.greenBg:"none",border:`1px solid ${editing?c.green:c.border}`,
+                          borderRadius:6,padding:"5px 12px",color:editing?c.green:c.sub,
+                          fontSize:11,cursor:"pointer",fontWeight:700,fontFamily:"inherit",
+                          display:"flex",alignItems:"center",gap:5
+                        }}>{editing?<><Check size={11}/>Listo</>:"Editar"}</button>
+                        <button onClick={()=>{ if(confirm("¿Eliminar esta rutina?")) removeRoutine(r.id); }} title="Eliminar rutina" style={{background:"none",border:`1px solid ${c.red}44`,borderRadius:6,padding:"5px 9px",color:c.red,fontSize:11,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center"}}><Trash2 size={12}/></button>
+                      </div>
                     </div>
                     <div style={{padding:"10px 18px"}}>
-                      {r.exercises.length===0&&<div style={{color:c.dim,fontSize:12,textAlign:"center",padding:"8px 0"}}>Sin ejercicios — pulsa Editar para añadir</div>}
-                      {r.exercises.map(ex=>{
+                      {(r.exercises||[]).length===0&&<div style={{color:c.dim,fontSize:12,textAlign:"center",padding:"8px 0"}}>Sin ejercicios — pulsa Editar para añadir</div>}
+                      {(r.exercises||[]).map(ex=>{
                         const info=exAll(ex.exId)||{name:"(ejercicio)",muscle:""};
                         return (
                           <div key={ex.exId} style={{display:"flex",alignItems:"center",gap:10,padding:"7px 0",borderBottom:`1px solid ${c.border}`}}>
@@ -1121,22 +1163,28 @@ function CoachApp({ onLogout, clientTssHistories }) {
               <Zap size={13} color={c.green}/>
               <span style={{color:c.sub,fontSize:12}}><strong style={{color:c.green}}>TSS = Volumen × RPE / 840</strong> — Se actualiza cada vez que un atleta guarda su sesión.</span>
             </div>
-            {CLIENTS.map(cl=>{
-              const hist=clientTssHistories[cl.id]||buildInitHistory();
+            {athletes.length===0&&(
+              <div style={{color:c.dim,fontSize:13,padding:"6px 0"}}>Aún no tienes alumnos. Sus métricas aparecerán aquí cuando registren sesiones.</div>
+            )}
+            {athletes.map(a=>{
+              const hist=sessionsToHistory(allSessions.filter(s=>s.athlete_id===a.id));
+              const hasData=hist.length>0;
               const pmc=buildPMC(hist);
               const lp=pmc[pmc.length-1];
               const ts=tsbState(lp.tsb);
+              const nm=a.full_name||a.email||"Alumno";
+              const ini=nm.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();
               return (
-                <div key={cl.id} style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,marginBottom:10,overflow:"hidden"}}>
-                  <div style={{padding:"12px 20px",borderBottom:`1px solid ${c.border}`,display:"flex",justifyContent:"space-between",alignItems:"center",background:c.surface}}>
+                <div key={a.id} style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,marginBottom:10,overflow:"hidden"}}>
+                  <div style={{padding:"12px 20px",borderBottom:`1px solid ${c.border}`,display:"flex",justifyContent:"space-between",alignItems:mob?"flex-start":"center",flexDirection:mob?"column":"row",gap:12,background:c.surface}}>
                     <div style={{display:"flex",gap:10,alignItems:"center"}}>
-                      <Avatar initials={cl.initials} size={30}/>
-                      <div>
-                        <div style={{color:c.text,fontWeight:700,fontSize:13}}>{cl.name}</div>
-                        <div style={{color:c.sub,fontSize:11}}>{cl.goal}</div>
+                      <Avatar initials={ini} size={30}/>
+                      <div style={{minWidth:0}}>
+                        <div style={{color:c.text,fontWeight:700,fontSize:13}}>{nm}</div>
+                        <div style={{color:c.sub,fontSize:11}}>{a.email}</div>
                       </div>
                     </div>
-                    <div style={{display:"flex",gap:8,alignItems:"center"}}>
+                    <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
                       {[{l:"Fitness",v:lp.ctl,col:c.green},{l:"Fatiga",v:lp.atl,col:c.red},{l:"Forma",v:(lp.tsb>0?"+":"")+lp.tsb,col:ts.c}].map((m,i)=>(
                         <div key={i} style={{background:c.card,borderRadius:7,padding:"6px 12px",textAlign:"center",minWidth:66,border:`1px solid ${i===0?c.green+"33":c.border}`}}>
                           <div style={{color:c.dim,fontSize:9,textTransform:"uppercase",letterSpacing:.4}}>{m.l}</div>
@@ -1149,7 +1197,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
                     </div>
                   </div>
                   <div style={{padding:"14px 20px"}}>
-                    <PMCChart data={pmc.slice(-42)} height={72}/>
+                    {hasData?<PMCChart data={pmc.slice(-42)} height={72}/>:<div style={{color:c.dim,fontSize:12,textAlign:"center",padding:"14px 0"}}>Sin sesiones registradas aún.</div>}
                   </div>
                 </div>
               );
