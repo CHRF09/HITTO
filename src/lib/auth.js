@@ -94,7 +94,15 @@ export async function inviteStatus(token) {
   return data; // 'valid' | 'used' | 'expired' | 'invalid'
 }
 
-export async function registerCoach(email, password, fullName, token) {
+// Rol al que da acceso una invitación: 'coach' | 'athlete' | null.
+export async function inviteRole(token) {
+  const { data, error } = await supabase.rpc("invite_role", { p_token: token });
+  if (error) return null;
+  return data;
+}
+
+// Registro por invitación (el rol —entrenador o alumno— lo define el enlace).
+export async function registerByInvite(email, password, fullName, token) {
   const status = await inviteStatus(token);
   if (status !== "valid") {
     throw new Error({

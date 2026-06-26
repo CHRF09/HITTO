@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
 import {
-  User, Dumbbell, BarChart2, Zap, ChevronRight,
+  User, Dumbbell, BarChart2, Zap,
   Calendar, BookOpen, TrendingUp, Users, ClipboardList,
   Play, X, Plus, Minus, Check, ArrowLeft, Activity,
   Award, Flame, ChevronUp, Shield, DollarSign, CheckCircle2, AlertCircle,
@@ -9,11 +9,13 @@ import {
 import { supabaseConfigured } from "./lib/supabase";
 import {
   getSessionAndProfile, signOut, adminExists, registerAdmin, login,
-  inviteStatus, registerCoach, createInvite, listInvites
+  inviteStatus, inviteRole, registerByInvite, createInvite, listInvites
 } from "./lib/auth";
 import {
   listExerciseVideos, setVideoLink, uploadVideoFile, removeVideo, embedFor
 } from "./lib/videos";
+import { createAthleteInvite, listMyAthletes, listMyAthleteInvites } from "./lib/students";
+import { listMyExercises, addExercise, deleteExercise } from "./lib/exercises";
 
 // ─── Paleta ───────────────────────────────────────────────────────────────────
 const c = {
@@ -246,7 +248,7 @@ function ExerciseVideo({ info, videoMap, height=200 }) {
 }
 
 // ─── GESTOR DE VIDEOS (panel del entrenador) ──────────────────────────────────
-function VideoRow({ ex, videoMap, reload }) {
+function VideoRow({ ex, videoMap, reload, onDeleteExercise }) {
   const mob = useIsMobile();
   const current = videoMap?.[ex.id] || null;
   const [link,setLink]=useState("");
@@ -270,7 +272,10 @@ function VideoRow({ ex, videoMap, reload }) {
         <div style={{display:"flex",alignItems:"center",gap:10,minWidth:200}}>
           <div style={{width:30,height:30,borderRadius:7,background:c.surface,border:`1px solid ${c.border}`,display:"flex",alignItems:"center",justifyContent:"center"}}><Video size={14} color={c.green}/></div>
           <div>
-            <div style={{color:c.text,fontSize:13,fontWeight:600}}>{ex.name}</div>
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              <span style={{color:c.text,fontSize:13,fontWeight:600}}>{ex.name}</span>
+              {ex.custom&&<span style={{background:c.greenBg,color:c.green,fontSize:9,fontWeight:700,padding:"1px 6px",borderRadius:20}}>Propio</span>}
+            </div>
             <div style={{display:"flex",alignItems:"center",gap:5,marginTop:1}}>
               <div style={{width:6,height:6,borderRadius:"50%",background:source.col}}/>
               <span style={{color:source.col,fontSize:11}}>{source.l}</span>
@@ -282,6 +287,7 @@ function VideoRow({ ex, videoMap, reload }) {
             {preview?<ChevronUp size={12}/>:<Play size={12}/>}Ver
           </button>
           {current&&<button onClick={remove} disabled={busy} style={{background:"none",border:`1px solid ${c.red}44`,borderRadius:6,padding:"6px 11px",color:c.red,fontSize:11,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:5}}><Trash2 size={11}/>{busy==="remove"?"…":"Quitar"}</button>}
+          {onDeleteExercise&&<button onClick={onDeleteExercise} title="Eliminar ejercicio" style={{background:"none",border:`1px solid ${c.red}44`,borderRadius:6,padding:"6px 9px",color:c.red,fontSize:11,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:5}}><Trash2 size={11}/></button>}
         </div>
       </div>
 
@@ -305,15 +311,48 @@ function VideoRow({ ex, videoMap, reload }) {
   );
 }
 
-function VideoManager({ videoMap, reload }) {
-  const customCount = EXERCISES_DB.filter(ex=>videoMap?.[ex.id]).length;
+function VideoManager({ videoMap, reload, exercises=EXERCISES_DB, reloadEx }) {
+  const mob = useIsMobile();
+  const [nName,setNName]=useState("");
+  const [nMuscle,setNMuscle]=useState("");
+  const [adding,setAdding]=useState(false);
+  const [addErr,setAddErr]=useState(null);
+
+  const customCount = exercises.filter(ex=>videoMap?.[ex.id]).length;
+
+  const add=async()=>{
+    setAddErr(null); setAdding(true);
+    try{ await addExercise(nName,nMuscle); setNName(""); setNMuscle(""); await reloadEx?.(); }
+    catch(e){ setAddErr(e.message); }
+    finally{ setAdding(false); }
+  };
+  const removeEx=async(id)=>{ try{ await deleteExercise(id); await reloadEx?.(); }catch(e){ alert(e.message); } };
+
   return (
     <div>
-      <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Videos</h2>
-      <p style={{color:c.sub,fontSize:13,marginBottom:6}}>Asigna un video a cada ejercicio: pega un enlace de YouTube/Vimeo o sube tu propio MP4. Tus atletas lo verán al pulsar “Tutorial”.</p>
-      <div style={{color:c.dim,fontSize:12,marginBottom:18}}>{customCount} de {EXERCISES_DB.length} ejercicios con video propio.</div>
-      {EXERCISES_DB.map(ex=>(
-        <VideoRow key={ex.id} ex={ex} videoMap={videoMap} reload={reload}/>
+      <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Ejercicios y videos</h2>
+      <p style={{color:c.sub,fontSize:13,marginBottom:16}}>Crea tus propios ejercicios y asígnales un video (enlace de YouTube/Vimeo o un MP4). Tus alumnos lo verán al pulsar “Tutorial”.</p>
+
+      {/* Crear ejercicio nuevo */}
+      <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.green}33`,padding:18,marginBottom:18}}>
+        <div style={{color:c.text,fontWeight:700,fontSize:13,marginBottom:12,display:"flex",alignItems:"center",gap:7}}><Plus size={14} color={c.green}/>Nuevo ejercicio</div>
+        <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"2fr 1fr auto",gap:8,alignItems:"end"}}>
+          <div>
+            <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Nombre</label>
+            <input placeholder="Ej: Hip Thrust" value={nName} onChange={e=>setNName(e.target.value)} style={INP}/>
+          </div>
+          <div>
+            <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Músculo <span style={{textTransform:"none",letterSpacing:0}}>(opcional)</span></label>
+            <input placeholder="Glúteos" value={nMuscle} onChange={e=>setNMuscle(e.target.value)} style={INP}/>
+          </div>
+          <Btn small onClick={add} disabled={!nName.trim()||adding}>{adding?"Agregando…":<><Plus size={13}/>Agregar</>}</Btn>
+        </div>
+        {addErr&&<div style={{color:c.red,fontSize:11,marginTop:10,display:"flex",gap:5,alignItems:"center"}}><AlertCircle size={12}/>{addErr}</div>}
+      </div>
+
+      <div style={{color:c.dim,fontSize:12,marginBottom:12}}>{customCount} de {exercises.length} ejercicios con video propio.</div>
+      {exercises.map(ex=>(
+        <VideoRow key={ex.id} ex={ex} videoMap={videoMap} reload={reload} onDeleteExercise={ex.custom?()=>removeEx(ex.id):null}/>
       ))}
     </div>
   );
@@ -538,18 +577,25 @@ function AthleteApp({ client, onLogout }) {
   const mob=useIsMobile();
   const [videoMap]=useExerciseVideos();
   const [activeSession,setActiveSession]=useState(null);
-  const [completed,setCompleted]=useState({1:true});
-  const [sessionLogs,setSessionLogs]=useState({
+  // Un alumno REAL (registrado por enlace) trae email; los de ejemplo no.
+  const real = !!client.email;
+  const displayName = client.name || client.full_name || "Atleta";
+  const firstName = displayName.split(" ")[0];
+  const initials = client.initials || displayName.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();
+  const streak = client.streak ?? 0;
+
+  const [completed,setCompleted]=useState(real?{}:{1:true});
+  const [sessionLogs,setSessionLogs]=useState(real?{}:{
     1:{
       bench:[{set:1,kg:80,reps:8},{set:2,kg:82.5,reps:7},{set:3,kg:82.5,reps:6},{set:4,kg:80,reps:6}],
       ohp:  [{set:1,kg:50,reps:10},{set:2,kg:52.5,reps:9},{set:3,kg:52.5,reps:8}],
       dip:  [{set:1,kg:10,reps:12},{set:2,kg:10,reps:11},{set:3,kg:10,reps:10}],
     }
   });
-  const [sessionMeta,setSessionMeta]=useState({1:{rpe:8,tss:52,notes:"",date:new Date().toISOString().slice(0,10)}});
-  const [tssHistory,setTssHistory]=useState(buildInitHistory);
+  const [sessionMeta,setSessionMeta]=useState(real?{}:{1:{rpe:8,tss:52,notes:"",date:new Date().toISOString().slice(0,10)}});
+  const [tssHistory,setTssHistory]=useState(()=>real?[]:buildInitHistory());
 
-  const myRoutines=INIT_ROUTINES.filter(r=>r.clientId===client.id);
+  const myRoutines=real?[]:INIT_ROUTINES.filter(r=>r.clientId===client.id);
   const saveSession=(rId,logs,rpe,tss,notes)=>{
     const today=new Date().toISOString().slice(0,10);
     setSessionLogs(p=>({...p,[rId]:logs}));
@@ -571,10 +617,10 @@ function AthleteApp({ client, onLogout }) {
   const footer=(
     <>
       <div style={{display:"flex",gap:8,alignItems:"center",marginBottom:10}}>
-        <Avatar initials={client.initials} size={30}/>
+        <Avatar initials={initials} size={30}/>
         <div>
-          <div style={{color:c.text,fontSize:12,fontWeight:600}}>{client.name.split(" ")[0]}</div>
-          <div style={{color:c.green,fontSize:10,display:"flex",alignItems:"center",gap:3}}><Flame size={10}/>{client.streak} días</div>
+          <div style={{color:c.text,fontSize:12,fontWeight:600}}>{firstName}</div>
+          <div style={{color:c.green,fontSize:10,display:"flex",alignItems:"center",gap:3}}><Flame size={10}/>{streak} días</div>
         </div>
       </div>
       {/* Mini PMC */}
@@ -604,6 +650,14 @@ function AthleteApp({ client, onLogout }) {
           <div>
             <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Mi semana</h2>
             <p style={{color:c.sub,fontSize:13,marginBottom:24}}>Rutinas asignadas por tu entrenador.</p>
+
+            {myRoutines.length===0&&(
+              <div style={{background:c.card,border:`1px dashed ${c.border}`,borderRadius:12,padding:"28px 20px",textAlign:"center"}}>
+                <Calendar size={26} color={c.dim} style={{marginBottom:10}}/>
+                <div style={{color:c.text,fontWeight:700,fontSize:14,marginBottom:4}}>Aún no tienes rutinas</div>
+                <div style={{color:c.sub,fontSize:12}}>Tu entrenador te asignará rutinas pronto. Te aparecerán aquí.</div>
+              </div>
+            )}
 
             {/* Week strip */}
             <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:6,marginBottom:26}}>
@@ -830,8 +884,32 @@ function CoachApp({ onLogout, clientTssHistories }) {
 
   const [videoMap,reloadVideos]=useExerciseVideos();
 
+  // ── Ejercicios propios (se suman a los 10 base del catálogo) ──
+  const [customEx,setCustomEx]=useState([]);
+  const reloadEx=()=>listMyExercises().then(setCustomEx).catch(()=>{});
+  useEffect(()=>{ reloadEx(); },[]);
+  const allExercises=useMemo(()=>[
+    ...EXERCISES_DB,
+    ...customEx.map(e=>({id:e.id,name:e.name,muscle:e.muscle||"General",videoId:null,custom:true})),
+  ],[customEx]);
+  const exAll=id=>allExercises.find(e=>e.id===id)||exById(id);
+
+  // ── Alumnos reales del entrenador + sus invitaciones ──
+  const [athletes,setAthletes]=useState([]);
+  const [athInvites,setAthInvites]=useState([]);
+  const [loadingAth,setLoadingAth]=useState(false);
+  const [athNote,setAthNote]=useState("");
+  const [genAth,setGenAth]=useState(false);
+  const [athLink,setAthLink]=useState(null);
+  const [copiedAth,setCopiedAth]=useState(null);
+  const linkFor=token=>`${window.location.origin}${window.location.pathname}?invite=${token}`;
+  const loadAthletes=async()=>{ setLoadingAth(true); try{ const [a,inv]=await Promise.all([listMyAthletes(),listMyAthleteInvites()]); setAthletes(a); setAthInvites(inv); }catch{/* ignore */} finally{ setLoadingAth(false); } };
+  useEffect(()=>{ if(tab==="clients") loadAthletes(); },[tab]);
+  const genAthlete=async()=>{ setGenAth(true); try{ const t=await createAthleteInvite(athNote.trim()); setAthLink(linkFor(t)); setAthNote(""); await loadAthletes(); }catch(e){ alert(e.message); } finally{ setGenAth(false); } };
+  const copyA=async(text,id)=>{ try{ await navigator.clipboard.writeText(text); setCopiedAth(id); setTimeout(()=>setCopiedAth(x=>x===id?null:x),1600); }catch{/* ignore */} };
+
   const navItems=[
-    {id:"clients", icon:<Users size={14}/>,        label:"Atletas"},
+    {id:"clients", icon:<Users size={14}/>,        label:"Alumnos"},
     {id:"routines",icon:<ClipboardList size={14}/>,label:"Rutinas"},
     {id:"videos",  icon:<Video size={14}/>,        label:"Videos"},
     {id:"pmc",     icon:<BarChart2 size={14}/>,    label:"PMC Atletas"},
@@ -854,52 +932,71 @@ function CoachApp({ onLogout, clientTssHistories }) {
 
         {tab==="clients"&&(
           <div>
-            <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,marginBottom:4}}>Atletas</h2>
-            <p style={{color:c.sub,fontSize:13,marginBottom:22}}>Resumen de cada cliente.</p>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+              <h2 style={{fontSize:20,fontWeight:800,letterSpacing:-.5,margin:0}}>Mis alumnos</h2>
+              <Btn outline small onClick={loadAthletes}><RefreshCw size={12}/>Actualizar</Btn>
+            </div>
+            <p style={{color:c.sub,fontSize:13,marginBottom:20}}>Genera un enlace, mándaselo a tu alumno y, cuando se registre, aparecerá aquí automáticamente. Cada enlace sirve una sola vez.</p>
+
+            {/* Generar enlace de alumno */}
+            <div style={{background:c.card,borderRadius:12,border:`1px solid ${c.green}33`,padding:18,marginBottom:18}}>
+              <div style={{color:c.text,fontWeight:700,fontSize:13,marginBottom:12,display:"flex",alignItems:"center",gap:7}}><Link2 size={14} color={c.green}/>Nuevo enlace de alumno</div>
+              <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"1fr auto",gap:8,alignItems:"end"}}>
+                <div>
+                  <label style={{color:c.dim,fontSize:10,display:"block",marginBottom:4,textTransform:"uppercase",letterSpacing:.5}}>Nombre del alumno <span style={{textTransform:"none",letterSpacing:0}}>(opcional)</span></label>
+                  <input placeholder="Ej: Carlos Ramírez" value={athNote} onChange={e=>setAthNote(e.target.value)} style={INP}/>
+                </div>
+                <Btn small onClick={genAthlete} disabled={genAth}>{genAth?"Generando…":<><Plus size={13}/>Generar enlace</>}</Btn>
+              </div>
+              {athLink&&(
+                <div style={{marginTop:14,background:c.greenBg,border:`1px solid ${c.greenBd}`,borderRadius:8,padding:"10px 12px"}}>
+                  <div style={{color:c.green,fontSize:10,fontWeight:700,textTransform:"uppercase",letterSpacing:.5,marginBottom:6}}>Enlace creado — mándaselo a tu alumno</div>
+                  <div style={{display:"flex",gap:8,alignItems:"center",flexDirection:mob?"column":"row"}}>
+                    <input readOnly value={athLink} onFocus={e=>e.target.select()} style={{...INP,fontSize:12}}/>
+                    <Btn small onClick={()=>copyA(athLink,"last")}>{copiedAth==="last"?<><Check size={13}/>Copiado</>:<><Copy size={13}/>Copiar</>}</Btn>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Enlaces de alumno activos (aún sin usar) */}
+            {athInvites.filter(i=>!i.used_by).length>0&&(
+              <div style={{marginBottom:18}}>
+                <div style={{color:c.dim,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:.6,marginBottom:8}}>Enlaces pendientes</div>
+                <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                  {athInvites.filter(i=>!i.used_by).map(inv=>(
+                    <div key={inv.token} style={{background:c.card,border:`1px solid ${c.border}`,borderRadius:8,padding:"10px 14px",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}>
+                      <span style={{color:c.text,fontSize:12}}>{inv.note||"Alumno sin nombre"}</span>
+                      <button onClick={()=>copyA(linkFor(inv.token),inv.token)} style={{background:copiedAth===inv.token?c.greenBg:"none",border:`1px solid ${copiedAth===inv.token?c.green:c.border}`,borderRadius:6,padding:"6px 12px",color:copiedAth===inv.token?c.green:c.sub,fontSize:11,fontWeight:700,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:5,whiteSpace:"nowrap"}}>{copiedAth===inv.token?<><Check size={11}/>Copiado</>:<><Copy size={11}/>Copiar enlace</>}</button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Lista de alumnos registrados */}
+            <div style={{color:c.dim,fontSize:11,fontWeight:700,textTransform:"uppercase",letterSpacing:.6,marginBottom:8}}>Registrados ({athletes.length})</div>
+            {loadingAth&&<div style={{color:c.dim,fontSize:12,padding:"10px 0"}}>Cargando…</div>}
+            {!loadingAth&&athletes.length===0&&(
+              <div style={{background:c.card,border:`1px dashed ${c.border}`,borderRadius:12,padding:"26px 20px",textAlign:"center"}}>
+                <Users size={24} color={c.dim} style={{marginBottom:10}}/>
+                <div style={{color:c.text,fontWeight:700,fontSize:14,marginBottom:4}}>Aún no tienes alumnos</div>
+                <div style={{color:c.sub,fontSize:12}}>Genera un enlace arriba y compártelo para que se registren.</div>
+              </div>
+            )}
             <div style={{display:"grid",gridTemplateColumns:mob?"1fr":"repeat(3,1fr)",gap:12}}>
-              {CLIENTS.map(cl=>{
-                const cR=routines.filter(r=>r.clientId===cl.id);
-                const hist=clientTssHistories[cl.id]||buildInitHistory();
-                const pmc=buildPMC(hist);
-                const lp=pmc[pmc.length-1];
-                const ts=tsbState(lp.tsb);
+              {athletes.map(a=>{
+                const nm=a.full_name||"Alumno";
+                const ini=nm.trim().split(/\s+/).map(w=>w[0]).slice(0,2).join("").toUpperCase();
                 return (
-                  <div key={cl.id} style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,overflow:"hidden"}}>
-                    <div style={{padding:"16px 18px",borderBottom:`1px solid ${c.border}`}}>
-                      <div style={{display:"flex",gap:12,alignItems:"center"}}>
-                        <Avatar initials={cl.initials} size={36}/>
-                        <div>
-                          <div style={{color:c.text,fontWeight:700,fontSize:14}}>{cl.name}</div>
-                          <div style={{color:c.sub,fontSize:11}}>{cl.goal}</div>
-                          <div style={{color:c.green,fontSize:11,display:"flex",alignItems:"center",gap:3,marginTop:2}}><Flame size={10}/>{cl.streak} días</div>
-                        </div>
+                  <div key={a.id} style={{background:c.card,borderRadius:12,border:`1px solid ${c.border}`,padding:"16px 18px"}}>
+                    <div style={{display:"flex",gap:12,alignItems:"center"}}>
+                      <Avatar initials={ini} size={38}/>
+                      <div style={{minWidth:0}}>
+                        <div style={{color:c.text,fontWeight:700,fontSize:14}}>{nm}</div>
+                        <div style={{color:c.sub,fontSize:11,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{a.email}</div>
+                        <div style={{color:c.dim,fontSize:11,marginTop:2}}>Desde {new Date(a.created_at).toLocaleDateString("es-MX",{day:"numeric",month:"short",year:"numeric"})}</div>
                       </div>
-                    </div>
-                    {/* PMC mini strip en verde */}
-                    <div style={{padding:"10px 18px",borderBottom:`1px solid ${c.border}`,background:c.surface}}>
-                      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6}}>
-                        {[{l:"Fitness",v:lp.ctl,col:c.green},{l:"Fatiga",v:lp.atl,col:c.red},{l:"Forma",v:(lp.tsb>0?"+":"")+lp.tsb,col:ts.c}].map((m,i)=>(
-                          <div key={i} style={{background:c.card,borderRadius:6,padding:"7px 6px",textAlign:"center"}}>
-                            <div style={{color:c.dim,fontSize:9,textTransform:"uppercase",letterSpacing:.4}}>{m.l}</div>
-                            <div style={{color:m.col,fontSize:15,fontWeight:800,marginTop:1}}>{m.v}</div>
-                          </div>
-                        ))}
-                      </div>
-                      <PMCChart data={pmc.slice(-28)} height={44}/>
-                    </div>
-                    <div style={{padding:"12px 18px"}}>
-                      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
-                        <div style={{background:c.greenBg,borderRadius:6,padding:"4px 10px",display:"flex",alignItems:"center",gap:4}}>
-                          <div style={{width:6,height:6,borderRadius:"50%",background:ts.c}}/>
-                          <span style={{color:ts.c,fontSize:11,fontWeight:600}}>{ts.l}</span>
-                        </div>
-                        <span style={{color:c.dim,fontSize:11}}>{cR.length} rutinas</span>
-                      </div>
-                      <button onClick={()=>{setSelClient(cl.id);setTab("routines");}} style={{
-                        width:"100%",background:"none",border:`1px solid ${c.green}44`,
-                        borderRadius:7,padding:"8px",color:c.green,fontWeight:600,fontSize:12,
-                        cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:5
-                      }}>Ver rutinas<ChevronRight size={13}/></button>
                     </div>
                   </div>
                 );
@@ -970,7 +1067,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
                     <div style={{padding:"10px 18px"}}>
                       {r.exercises.length===0&&<div style={{color:c.dim,fontSize:12,textAlign:"center",padding:"8px 0"}}>Sin ejercicios — pulsa Editar para añadir</div>}
                       {r.exercises.map(ex=>{
-                        const info=exById(ex.exId);
+                        const info=exAll(ex.exId)||{name:"(ejercicio)",muscle:""};
                         return (
                           <div key={ex.exId} style={{display:"flex",alignItems:"center",gap:10,padding:"7px 0",borderBottom:`1px solid ${c.border}`}}>
                             <div style={{flex:1}}>
@@ -979,7 +1076,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
                               {ex.notes&&<span style={{color:c.green,fontSize:10,marginLeft:8}}>{ex.notes}</span>}
                             </div>
                             <div style={{display:"flex",gap:6,alignItems:"center"}}>
-                              <span style={{background:c.surface,borderRadius:4,padding:"2px 8px",color:c.dim,fontSize:10,display:"flex",alignItems:"center",gap:3}}><Play size={8}/>yt/{info.videoId}</span>
+                              <span style={{background:c.surface,borderRadius:4,padding:"2px 8px",color:c.dim,fontSize:10,display:"flex",alignItems:"center",gap:3}}><Dumbbell size={8}/>{info.muscle||"—"}</span>
                               {editing&&<button onClick={()=>delEx(r.id,ex.exId)} style={{background:"none",border:`1px solid ${c.red}44`,borderRadius:5,padding:"3px 8px",color:c.red,fontSize:10,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",gap:3}}><Minus size={9}/>Quitar</button>}
                             </div>
                           </div>
@@ -994,13 +1091,13 @@ function CoachApp({ onLogout, clientTssHistories }) {
                         <div style={{marginTop:10,background:c.surface,borderRadius:8,padding:14,border:`1px solid ${c.border}`}}>
                           <div style={{color:c.text,fontWeight:600,marginBottom:10,fontSize:12}}>Nuevo ejercicio</div>
                           <div style={{display:"grid",gridTemplateColumns:mob?"1fr 1fr":"2fr 55px 75px 55px 1fr",gap:6,marginBottom:8}}>
-                            <select value={newEx.exId} onChange={e=>setNewEx(p=>({...p,exId:e.target.value}))} style={INP}>{EXERCISES_DB.map(e=><option key={e.id} value={e.id}>{e.name} ({e.muscle})</option>)}</select>
+                            <select value={newEx.exId} onChange={e=>setNewEx(p=>({...p,exId:e.target.value}))} style={INP}>{allExercises.map(e=><option key={e.id} value={e.id}>{e.name} ({e.muscle})</option>)}</select>
                             <input type="number" placeholder="Sets" value={newEx.sets} onChange={e=>setNewEx(p=>({...p,sets:e.target.value}))} style={INP}/>
                             <input placeholder="Reps" value={newEx.reps} onChange={e=>setNewEx(p=>({...p,reps:e.target.value}))} style={INP}/>
                             <input type="number" placeholder="RIR" value={newEx.rir} onChange={e=>setNewEx(p=>({...p,rir:e.target.value}))} style={INP}/>
                             <input placeholder="Nota al atleta" value={newEx.notes} onChange={e=>setNewEx(p=>({...p,notes:e.target.value}))} style={INP}/>
                           </div>
-                          <div style={{color:c.dim,fontSize:10,marginBottom:8}}>Video: <span style={{color:c.green}}>yt/{exById(newEx.exId)?.videoId}</span></div>
+                          <div style={{color:c.dim,fontSize:10,marginBottom:8}}>{exAll(newEx.exId)?.videoId?<>Video base incluido</>:<span style={{color:c.green}}>Configura su video en la pestaña “Videos”</span>}</div>
                           <div style={{display:"flex",gap:6}}>
                             <Btn onClick={addEx} small><Check size={11}/>Añadir</Btn>
                             <Btn outline onClick={()=>setShowAddEx(false)} small>Cancelar</Btn>
@@ -1015,7 +1112,7 @@ function CoachApp({ onLogout, clientTssHistories }) {
           </div>
         )}
 
-        {tab==="videos"&&<VideoManager videoMap={videoMap} reload={reloadVideos}/>}
+        {tab==="videos"&&<VideoManager videoMap={videoMap} reload={reloadVideos} exercises={allExercises} reloadEx={reloadEx}/>}
 
         {tab==="pmc"&&(
           <div>
@@ -1412,35 +1509,6 @@ function Login({ onSelect }) {
   );
 }
 
-function ClientPicker({ onSelect }) {
-  return (
-    <div style={{minHeight:"100vh",background:c.bg,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",fontFamily:"-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif",padding:20}}>
-      <div style={{display:"flex",justifyContent:"center",marginBottom:12}}><HittoIcon size={36}/></div>
-      <HittoWordmark size="sm"/>
-      <div style={{color:c.sub,fontSize:13,margin:"12px 0 22px"}}>Elige tu perfil de atleta</div>
-      <div style={{display:"flex",flexDirection:"column",gap:8,width:"min(300px,100%)"}}>
-        {CLIENTS.map(cl=>(
-          <button key={cl.id} onClick={()=>onSelect(cl)} style={{
-            background:c.card,border:`1px solid ${c.border}`,borderRadius:10,
-            padding:"13px 16px",cursor:"pointer",display:"flex",alignItems:"center",gap:12,
-            textAlign:"left",transition:"border .12s",fontFamily:"inherit"
-          }}
-            onMouseEnter={e=>{e.currentTarget.style.border=`1px solid ${c.green}55`;}}
-            onMouseLeave={e=>{e.currentTarget.style.border=`1px solid ${c.border}`;}}>
-            <Avatar initials={cl.initials} size={34}/>
-            <div style={{flex:1}}>
-              <div style={{color:c.text,fontWeight:700,fontSize:13}}>{cl.name}</div>
-              <div style={{color:c.sub,fontSize:11}}>{cl.goal} · Nivel {cl.level}</div>
-            </div>
-            <div style={{color:c.green,fontSize:11,display:"flex",alignItems:"center",gap:3}}><Flame size={10}/>{cl.streak}d</div>
-            <ChevronRight size={13} color={c.dim}/>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // AUTENTICACIÓN (Admin / Entrenador)
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1559,7 +1627,12 @@ function AdminAuth({ onBack, onAuthed }) {
 }
 
 // ─── Entrenador: login o registro con invitación ─────────────────────────────
-function CoachAuth({ initialInvite, onBack, onAuthed }) {
+function InviteAuth({ kind="coach", initialInvite, onBack, onAuthed }) {
+  const isAthlete = kind==="athlete";
+  const titulo = isAthlete ? "Alumno" : "Entrenador";
+  const subt   = isAthlete ? "Acceso para alumnos" : "Acceso para entrenadores";
+  const quien  = isAthlete ? "tu entrenador" : "el administrador de HITTO";
+
   const [tab,setTab]=useState(initialInvite?"register":"login");
   const [invite,setInvite]=useState(initialInvite||"");
   const [invState,setInvState]=useState(null);      // valid/used/expired/invalid/checking
@@ -1582,7 +1655,7 @@ function CoachAuth({ initialInvite, onBack, onAuthed }) {
     setErr(null); setBusy(true);
     try{
       const p = tab==="register"
-        ? await registerCoach(email.trim(),pass,name.trim(),invite.trim())
+        ? await registerByInvite(email.trim(),pass,name.trim(),invite.trim())
         : await login(email.trim(),pass);
       onAuthed(p);
     }catch(e){ setErr(e.message); }
@@ -1592,14 +1665,16 @@ function CoachAuth({ initialInvite, onBack, onAuthed }) {
   const invMsg={ checking:null, valid:null,
     used:"Esta invitación ya fue utilizada.",
     expired:"Esta invitación expiró.",
-    invalid:"Invitación no válida. Pide un enlace nuevo al administrador." }[invState];
+    invalid:`Invitación no válida. Pide un enlace nuevo a ${quien}.` }[invState];
   const canRegister = invState==="valid";
 
   return (
-    <AuthShell subtitle="Acceso para entrenadores" onBack={onBack}>
+    <AuthShell subtitle={subt} onBack={onBack}>
       <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:16}}>
-        <div style={{width:34,height:34,borderRadius:9,background:c.greenBg,border:`1px solid ${c.greenBd}`,display:"flex",alignItems:"center",justifyContent:"center"}}><User size={17} color={c.green}/></div>
-        <div style={{color:c.text,fontWeight:800,fontSize:16}}>Entrenador</div>
+        <div style={{width:34,height:34,borderRadius:9,background:c.greenBg,border:`1px solid ${c.greenBd}`,display:"flex",alignItems:"center",justifyContent:"center"}}>
+          {isAthlete?<Dumbbell size={17} color={c.green}/>:<User size={17} color={c.green}/>}
+        </div>
+        <div style={{color:c.text,fontWeight:800,fontSize:16}}>{titulo}</div>
       </div>
 
       <Tabs value={tab} onChange={setTab} items={[{id:"login",label:"Entrar"},{id:"register",label:"Registrarme"}]}/>
@@ -1630,7 +1705,7 @@ function CoachAuth({ initialInvite, onBack, onAuthed }) {
 
       {tab==="register"&&!invite.trim()&&(
         <div style={{color:c.dim,fontSize:11,marginTop:12,textAlign:"center",lineHeight:1.5}}>
-          Necesitas un enlace de invitación que te envíe el administrador de HITTO.
+          Necesitas un enlace de invitación que te envíe {quien}.
         </div>
       )}
     </AuthShell>
@@ -1658,44 +1733,51 @@ function Splash(){
 // ═══════════════════════════════════════════════════════════════════════════════
 export default function App() {
   const [booting,setBooting]=useState(true);
-  const [profile,setProfile]=useState(null);     // perfil real (admin/coach) si hay sesión
+  const [profile,setProfile]=useState(null);     // perfil real (admin/coach/athlete) si hay sesión
   const [mode,setMode]=useState(null);           // tarjeta de rol elegida
-  const [client,setClient]=useState(null);       // atleta (demo)
   const [initialInvite,setInitialInvite]=useState(null);
   const [histories]=useState({1:buildInitHistory(),2:buildInitHistory(),3:buildInitHistory()});
 
   useEffect(()=>{
-    const inv=new URLSearchParams(window.location.search).get("invite");
-    if(inv){ setInitialInvite(inv); setMode("coach"); }
-
     let active=true;
-    if(!supabaseConfigured){ setBooting(false); return; }
-    getSessionAndProfile().then(({profile})=>{
+    const inv=new URLSearchParams(window.location.search).get("invite");
+
+    const boot=async()=>{
+      if(!supabaseConfigured){ setBooting(false); return; }
+      // Si llega un enlace de invitación, vamos directo al registro del rol correcto.
+      if(inv){
+        setInitialInvite(inv);
+        const role=await inviteRole(inv).catch(()=>null);
+        if(active) setMode(role==="athlete"?"athlete":"coach");
+      }
+      const { profile }=await getSessionAndProfile().catch(()=>({profile:null}));
       if(!active) return;
       if(profile){ setProfile(profile); setMode(profile.role); }
       setBooting(false);
-    }).catch(()=>active&&setBooting(false));
+    };
+    boot();
     return ()=>{ active=false; };
   },[]);
 
   const logout=async()=>{
     await signOut();
-    setProfile(null); setMode(null); setClient(null);
+    setProfile(null); setMode(null);
     window.history.replaceState({},"",window.location.pathname);
   };
+
+  const onAuthed=p=>{ setProfile(p); setMode(p.role); };
 
   if(booting) return <Splash/>;
 
   // Sesión real → ruta según el perfil
-  if(profile?.role==="admin") return <AdminApp onLogout={logout}/>;
-  if(profile?.role==="coach") return <CoachApp onLogout={logout} clientTssHistories={histories}/>;
+  if(profile?.role==="admin")   return <AdminApp onLogout={logout}/>;
+  if(profile?.role==="coach")   return <CoachApp onLogout={logout} clientTssHistories={histories}/>;
+  if(profile?.role==="athlete") return <AthleteApp client={profile} onLogout={logout}/>;
 
   // Sin sesión
   if(!mode) return <Login onSelect={setMode}/>;
-  if(mode==="admin") return <AdminAuth onBack={()=>setMode(null)} onAuthed={p=>{setProfile(p);setMode(p.role);}}/>;
-  if(mode==="coach") return <CoachAuth initialInvite={initialInvite} onBack={()=>{setMode(null);setInitialInvite(null);}} onAuthed={p=>{setProfile(p);setMode(p.role);}}/>;
-
-  // Atleta (demo, sin cuenta por ahora)
-  if(mode==="athlete"&&!client) return <ClientPicker onSelect={setClient}/>;
-  return <AthleteApp client={client} onLogout={()=>{setMode(null);setClient(null);}}/>;
+  if(mode==="admin")   return <AdminAuth onBack={()=>setMode(null)} onAuthed={onAuthed}/>;
+  if(mode==="coach")   return <InviteAuth kind="coach"   initialInvite={initialInvite} onBack={()=>{setMode(null);setInitialInvite(null);}} onAuthed={onAuthed}/>;
+  if(mode==="athlete") return <InviteAuth kind="athlete" initialInvite={initialInvite} onBack={()=>{setMode(null);setInitialInvite(null);}} onAuthed={onAuthed}/>;
+  return <Login onSelect={setMode}/>;
 }
